@@ -1,205 +1,44 @@
-# Helyi magyar → angol felirat- és leirat-pipeline
+# Hungarian subtitle and transcript pipeline
 
-Teljesen helyben futó, parancssori pipeline OBS-felvételekhez: magyar hang →
-időzített magyar és angol SRT + beszélőcímkés, olvasható HTML leirat. Nincs
-fizetős felhős fordító API, nincs karakterkvóta. Fordítás és javítás helyi
-LLM-mel (Ollama), átirat és beszélő-szétválasztás WhisperX + pyannote.
+A command-line tool that turns Hungarian video or audio recordings into timed Hungarian and English subtitles and a speaker-labelled transcript.
 
-> **Ezen a gépen a pipeline WSL2 / Ubuntu alatt fut** (a Windows Smart App
-> Control letiltja a PyTorch natív DLL-jeit). Telepítés és napi használat:
-> **[TELEPITES_UBUNTU.md](TELEPITES_UBUNTU.md)** — indító: `./leiratoz.sh`
->
-> Részletes, kezdőknek is követhető telepítési útmutató (Windows, jelenleg nem
-> működik ezen a gépen): **[TELEPITES.md](TELEPITES.md)**
+## What it does
 
-## Mit csinál
+It transcribes a recording with WhisperX, aligns it at word level, and separates the speakers with pyannote. The transcript then goes through two LLM passes: a conservative correction of speech-recognition errors in the Hungarian text, and a Hungarian-to-English translation. Each run writes `.srt` subtitles for both languages, a standalone HTML transcript with speaker labels and timestamps, and the intermediate JSON from every stage.
 
-```
-Videó/hang (OBS)
-  → WhisperX large + pyannote diarizáció      → nyers, beszélőcímkés JSON
-  → helyi LLM: konzervatív magyar javítás     (csak nyilvánvaló hibák)
-  → helyi LLM: magyar → angol fordítás        (felirathoz illő, tömör)
-  → Python: validálás, normalizálás, export   → SRT + HTML
-```
+The source material, the prompts and the code comments are Hungarian, because the tool was written for Hungarian recordings. This README is in English for readers who do not speak it.
 
-A Python szigorúan validál: az LLM **csak a feliratszöveget** kapja, az
-időkódokat, sorszámokat és `SPEAKER_XX` címkéket nem módosíthatja. Hibás vagy
-hiányos LLM-válasznál a pipeline egyszer újrapróbál kisebb batch-mérettel, majd
-ha az sem sikerül, **leáll és nem ír hibás végterméket**.
+## How it's built
 
-## Fájlszerkezet
+Python 3.12, standard library plus `requests`; no application framework.
 
-```
-subtitle-pipeline/
-├── subtitle_pipeline.py     # CLI belépési pont (argparse, batch, 0_hang)
-├── leiratoz.cmd             # indító bárhonnan (venv-et használ) – Windows
-├── leiratoz.ps1             # ugyanaz PowerShell-hez
-├── 0_hang/                  # ide dobott fájlokat bemenet nélkül feldolgozza
-├── src/
-│   ├── config.py            # config.json + alapértékek
-│   ├── checks.py            # előfeltétel-ellenőrzések (ffmpeg, whisperx, Ollama)
-│   ├── logging_setup.py     # naplózás konzolra + logs/<stem>_pipeline.log
-│   ├── transcribe.py        # WhisperX + pyannote diarizáció
-│   ├── segments.py          # szegmens-modell, WhisperX JSON beolvasás, JSON I/O
-│   ├── llm.py               # Ollama hívások, szigorú [n] parszolás + validálás
-│   ├── prompts.py           # magyar javító + HU→EN fordító system promptok
-│   ├── glossary.py          # opcionális szószedet betöltés
-│   ├── export_srt.py        # SRT export (nincs speaker címke)
-│   └── export_html.py       # HTML export (speaker címkével, összevont bekezdések)
-├── requirements.txt
-├── config.example.json
-├── glossary.example.txt
-├── README.md
-├── TELEPITES.md             # részletes telepítési/üzemeltetési útmutató
-└── .gitignore
+- **Transcription and diarization** — `whisperx` (>=3.1.1), which brings in faster-whisper, pyannote.audio, ctranslate2 and torch. Needs the `ffmpeg` CLI on PATH and a Hugging Face read token in `HF_TOKEN`.
+- **LLM steps** — either a local Ollama server via `/api/generate` (default model `qwen3:8b`), or any OpenAI-compatible chat API via `/chat/completions`; `config.gemini.json` points at Gemini. The API key is read from an environment variable named in the config, never stored in the config itself.
+- `scipy` and `scikit-learn` are pinned to older releases because Windows Smart App Control blocks the native DLLs in newer ones.
+
+The model only ever receives numbered subtitle text — never timecodes or speaker labels — and has to return every index exactly once as `[n] text`. A reply that fails that check is retried with the batch split in half, down to single blocks; if a single block still fails, the run stops instead of writing a damaged subtitle file. Transcription output is saved before diarization starts, so a diarization failure does not cost the GPU work already done.
+
+There is no deployment config and no hosted instance. It runs on one machine, against a local GPU and a local or remote model API.
+
+## Running it locally
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-## Gyors indítás
+On Windows, torch then has to be reinstalled from the CUDA 12.8 index; on Linux the PyPI wheel is already a cu128 build. The comments in `requirements.txt` give the exact command, and `TELEPITES.md` (Windows) and `TELEPITES_UBUNTU.md` (WSL2/Ubuntu) cover the GPU setup in detail — both in Hungarian.
 
-```powershell
-# 1) venv + függőségek – FONTOS SORREND (lásd TELEPITES.md 3. és 5. pont)
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-# majd a whisperx által rögzített torch verziót írd felül a CUDA (cu128) buildre:
-pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 --force-reinstall --no-deps
+```bash
+export HF_TOKEN=hf_...              # for pyannote diarization
+ollama pull qwen3:8b                # or set "llm_provider": "openai" in the config
+cp config.example.json config.json
 
-# 2) Hugging Face Read token (diarizációhoz) – tartós környezeti változóban
-setx HF_TOKEN "hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-# ÚJ PowerShell ablak kell, hogy érvénybe lépjen!
-
-# 3) Ollama modellek
-ollama pull qwen3:8b
-ollama pull llama3.1:8b
-
-# 4) config
-copy config.example.json config.json
-
-# 5) futtatás – a venv-et NEM kötelező aktiválni, a script magától átvált rá
-python subtitle_pipeline.py 13epizod.mp4 --mode all
+python subtitle_pipeline.py recording.mp4 --mode all
 ```
 
-## Futtatási módok
+The entry point re-executes itself with the `.venv` interpreter, so the virtualenv does not need activating. `--mode` selects `subtitle`, `transcript` or `all`; `--lang` limits output to `hu` or `en`. Passing no arguments processes every media file in `0_hang/` — create that folder first, its contents are gitignored. `--from-json`, `--reuse-cleaned` and `--export-only` re-run the later stages without redoing transcription, and `--skip-existing` makes a batch run resumable.
 
-| Mód | Parancs | Kimenet |
-|---|---|---|
-| `subtitle` | `python subtitle_pipeline.py 13epizod.mp4 --mode subtitle` | 3 JSON + magyar/angol SRT (5 fájl) |
-| `transcript` | `python subtitle_pipeline.py 13epizod.mp4 --mode transcript` | 3 JSON + magyar/angol HTML (5 fájl) |
-| `all` | `python subtitle_pipeline.py 13epizod.mp4 --mode all` | mindkét SRT + mindkét HTML + 2 validált `*_final.json` (9 fájl) |
+## Scope
 
-A `13epizod.mp4` → minden kimenet előtagja `13epizod` (`Path(input).stem`), és
-a fájlok a felvétel nevét viselő **almappába** kerülnek: `output\13epizod\`.
-
-### Nyelv szűrése (`--lang`)
-
-| Kapcsoló | Eredmény |
-|---|---|
-| `--lang both` (alap) | magyar + angol kimenet |
-| `--lang hu` | **csak magyar** kész fájlok (a fordítás nem is fut) |
-| `--lang en` | csak angol kész fájlok |
-
-```powershell
-# Csak a magyar felirat + leirat, fordítás nélkül:
-python subtitle_pipeline.py 13epizod.mp4 --mode all --lang hu
-```
-
-### Több fájl, gyűjtőmappa, futtatás bárhonnan
-
-**Több fájl egyszerre** (sorban dolgozza fel mindet, mindegyik külön almappába):
-```powershell
-python subtitle_pipeline.py ep1.mp4 ep2.mp4 ep3.mp4 --mode all
-```
-
-**`0_hang` gyűjtőmappa** — tedd ide a fájlokat, és indítsd bemenet nélkül:
-```powershell
-python subtitle_pipeline.py --mode all
-```
-
-**Csak az újakat** (a már kész kimenetű fájlok kihagyása) — így a `0_hang` újra
-futtatható anélkül, hogy a korábban feldolgozottakat újracsinálná:
-```powershell
-python subtitle_pipeline.py --mode all --lang hu --no-clean --skip-existing
-```
-
-**Egy tetszőleges mappa** összes média-fájlja:
-```powershell
-python subtitle_pipeline.py --input-dir "D:\felvetelek" --mode all
-```
-
-**Futtatás bárhonnan** a `leiratoz.cmd` indítóval (nem kell a projektmappába
-állni, sem a venv-et aktiválni), **egyéni kimeneti mappával**:
-```powershell
-C:\felirat_subtitle-pipeline\leiratoz.cmd "D:\videok\ep.mp4" --output-dir "D:\kesz_leiratok"
-C:\felirat_subtitle-pipeline\leiratoz.cmd            # a 0_hang mappa feldolgozása
-```
-
-- `--output-dir <mappa>`: ide kerül minden felvétel saját almappája (abszolút út ajánlott).
-- Ha a `C:\felirat_subtitle-pipeline` mappát felveszed a PATH-ba, elég annyi: `leiratoz ...`.
-- Batch közben egy fájl hibája nem állítja le a többit; a végén összegzést kapsz.
-
-**Helyi vs. Gemini — két külön indító** (nem kell a `config.json`-t szerkeszteni):
-
-```powershell
-# HELYI (Ollama, nincs internet/kulcs) – config.local.json
-C:\felirat_subtitle-pipeline\leiratoz-helyi.cmd --mode all --lang hu
-
-# GEMINI (felhős, GEMINI_API_KEY kell) – config.gemini.json
-C:\felirat_subtitle-pipeline\leiratoz-gemini.cmd --mode all --lang hu
-```
-
-Mindkettő továbbad minden extra paramétert (`--from-json`, `--output-dir`, fájlnevek, `--input-dir`).
-
-### Újrafuttatás WhisperX/LLM nélkül
-
-```powershell
-# Meglévő WhisperX JSON-ból (WhisperX nem fut újra, LLM igen):
-python subtitle_pipeline.py 13epizod.mp4 --mode all --from-json output/13epizod_whisperx_raw.json
-
-# Csak export a meglévő cleaned/translated JSON-okból (sem WhisperX, sem LLM):
-python subtitle_pipeline.py 13epizod.mp4 --mode all --export-only
-
-# Folytatás a kész magyar javításból (csak fordítás + export, ha a fordítás elszállt):
-python subtitle_pipeline.py 13epizod.mp4 --mode all --reuse-cleaned
-
-# Elég a nyers WhisperX-leirat, nem kell LLM-javítás (--lang hu-val: LLM egyáltalán nem fut):
-python subtitle_pipeline.py 13epizod.mp4 --mode all --lang hu --no-clean
-```
-
-### Szószedet (opcionális)
-
-```powershell
-copy glossary.example.txt glossary.txt
-python subtitle_pipeline.py 13epizod.mp4 --mode all --glossary glossary.txt
-```
-
-A szószedet soronként `magyar kifejezés = angol megfelelő`, és **kizárólag** a
-fordítási promptba kerül. Ha nincs megadva, a pipeline hibamentesen fut nélküle.
-
-## Felhős LLM (Gemini/Groq) – opcionális
-
-A javítás és fordítás futhat helyi Ollama helyett gyors felhős API-n (a hang
-helyben marad, csak a szöveg megy ki). A [config.json](config.json)-ban:
-
-```json
-"llm_provider": "openai",
-"openai_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-"api_key_env": "GEMINI_API_KEY",
-"clean_model": "gemini-3.6-flash",
-"translate_model": "gemini-3.6-flash"
-```
-
-Az API-kulcs (ingyenes) a Google AI Studio-ból jön, és **környezeti változóban**
-tárold (mint a `HF_TOKEN`): `setx GEMINI_API_KEY "..."`. Bármely
-OpenAI-kompatibilis szolgáltató megy (Groq, OpenRouter…) a `openai_base_url`
-cseréjével. Vissza helyire: `"llm_provider": "ollama"`. Részletek:
-[TELEPITES.md 9/b](TELEPITES.md).
-
-## Biztonság
-
-- A Hugging Face token **titok** (jelszóhoz hasonló). Csak `HF_TOKEN` környezeti
-  változóban tárold; soha ne írd forráskódba, `config.json`-ba vagy README-be, és
-  ne töltsd fel Gitbe. Ha kiszivárgott, vond vissza a Hugging Face felületén.
-- A feldolgozás a modellek letöltése után teljesen helyben fut; a hang/szöveg nem
-  megy felhős fordítószolgáltatáshoz.
-
-Részletek és hibaelhárítás: **[TELEPITES.md](TELEPITES.md)**.
+A single-purpose tool for one person's recordings: a CLI, with no web interface, no API and no test suite. It assumes Hungarian input and a machine with an NVIDIA GPU. It is finished in the sense that it does the job it was written for, and it is still in use.
