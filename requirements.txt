@@ -1,0 +1,39 @@
+# Helyi magyar -> angol SRT / leirat pipeline fuggosegek
+#
+# FONTOS TELEPITESI SORREND (reszletek: TELEPITES.md 3. es 5. pont):
+#   1) Eloszor:  pip install -r requirements.txt
+#      Ez behuzza a whisperx-et, amely egy KONKRET torch verziot rogzit
+#      (pl. torch~=2.8.0), es alapbol a CPU-s buildet telepiti.
+#   2) UTANA feluliruod a torch/torchvision/torchaudio-t a GPU-dhoz (CUDA)
+#      illo, UGYANOLYAN verzioju CUDA-s buildre a hivatalos indexrol:
+#      # nezd meg a whisperx altal rogzitett verziot:  pip show torch
+#      pip install torch==<ver> torchvision==<vver> torchaudio==<ver> \
+#          --index-url https://download.pytorch.org/whl/cu128 --force-reinstall
+#
+# NE telepitsd a torch-ot ELOSZOR kulon: a whisperx utana visszavaltja CPU-ra!
+# Az RTX 5060 (Blackwell) uj GPU, ezert CUDA 12.8+ (cu128) build kell.
+# A pontos parancsot mindig a https://pytorch.org/get-started/locally/ igazolja.
+
+# --- Transzkripcio + diarizacio ---
+whisperx>=3.1.1
+
+# --- Windows Smart App Control (SAC) miatti verzio-rogzitesek ---
+# Ha a Smart App Control BE van kapcsolva, letiltja a legfrissebb, meg
+# "reputacio nelkuli" natv DLL-eket. A whisperx legujabb scipy/scikit-learn
+# verzioi ilyenkor "DLL load failed ... application control policy" hibat
+# adnak (pl. scipy _batched_linalg, sklearn _isfinite). Ezek a valamivel
+# regebbi, mar megbizhatonak jelolt verziok mukodnek SAC mellett is:
+scipy==1.16.2
+scikit-learn==1.6.1
+# (Ha nalad SAC KI van kapcsolva, ezek a sorok elhagyhatok, es a whisperx
+#  altal valasztott ujabb verziok is jok. Reszletek: TELEPITES.md 13. pont.)
+
+# A whisperx fuggosegkent behuzza az alabbiakat, de a fo csomagokat itt is
+# jelezzuk atlathatosag miatt (verziot a whisperx-re bizzuk):
+#   faster-whisper
+#   pyannote.audio
+#   ctranslate2
+#   transformers
+
+# --- Ollama HTTP hivasokhoz ---
+requests>=2.31.0

@@ -1,0 +1,13 @@
+# Projekt-szoszedet (opcionalis).
+# Formatum: soronkent  magyar kifejezes = angol megfelelo
+# A '#' kezdetu sorok es az ures sorok megjegyzesnek szamitanak.
+# A szoszedet KIZAROLAG a magyar -> angol forditasi promptba kerul.
+
+hordozorakéta = launch vehicle
+hasznos teher = payload
+pályára állítás = orbital insertion
+űreszköz = space object
+elrettentés = deterrence
+védelmi képesség = defence capability
+alkalmazási szabályok = rules of engagement
+jogállamiság = rule of law

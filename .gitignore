@@ -1,0 +1,43 @@
+# Virtualis kornyezet
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Sajat konfiguracio es szoszedet (a .example fajlok verziokovetettek)
+config.json
+glossary.txt
+
+# Kimenetek es naplok
+output/
+logs/
+
+# 0_hang gyujtomappa: a mappa maradjon meg, de a bedobott media ne kerüljön Gitbe
+0_hang/*
+!0_hang/README.txt
+
+# Media (ne kerüljön verziokovetesbe)
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.flac
+
+# TITOK - soha ne kerüljön verziokovetesbe
+.env
+*.token
+hf_token*
+
+# OS / szerkeszto
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

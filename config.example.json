@@ -1,0 +1,27 @@
+{
+  "whisper_model": "large-v3",
+  "language": "hu",
+  "initial_prompt": "",
+  "device": "auto",
+  "compute_type": "auto",
+  "whisper_batch_size": 8,
+  "enable_diarization": true,
+  "min_speakers": null,
+  "max_speakers": null,
+
+  "llm_provider": "ollama",
+  "openai_base_url": "",
+  "api_key_env": "GEMINI_API_KEY",
+
+  "clean_model": "qwen3:8b",
+  "translate_model": "qwen3:8b",
+  "ollama_host": "http://localhost:11434",
+  "llm_batch_size": 14,
+  "num_ctx": 8192,
+  "temperature": 0,
+  "disable_thinking": true,
+  "llm_timeout": 600,
+
+  "output_dir": "output",
+  "logs_dir": "logs"
+}
