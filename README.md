@@ -37,7 +37,83 @@ cp config.example.json config.json
 python subtitle_pipeline.py recording.mp4 --mode all
 ```
 
-The entry point re-executes itself with the `.venv` interpreter, so the virtualenv does not need activating. `--mode` selects `subtitle`, `transcript` or `all`; `--lang` limits output to `hu` or `en`. Passing no arguments processes every media file in `0_hang/` — create that folder first, its contents are gitignored. `--from-json`, `--reuse-cleaned` and `--export-only` re-run the later stages without redoing transcription, and `--skip-existing` makes a batch run resumable.
+The entry point re-executes itself with the `.venv` interpreter, so the virtualenv does not need activating.
+
+## Usage
+
+Outputs are named after the input file's stem and written to their own subfolder: `recording.mp4` gives `output/recording/recording_hu.srt`, `recording_en.srt`, `recording_hu_transcript.html`, and so on.
+
+`--mode` chooses what gets exported (file counts below assume the default `--lang both`):
+
+| Mode | Output |
+|---|---|
+| `--mode subtitle` | 3 JSON + Hungarian and English SRT (5 files) |
+| `--mode transcript` | 3 JSON + Hungarian and English HTML (5 files) |
+| `--mode all` | both SRT, both HTML, plus two validated `*_final.json` (9 files) |
+
+`--lang` chooses the languages: `both` (default), `hu` — Hungarian only, the translation pass does not run — or `en`.
+
+### Choosing inputs
+
+```bash
+python subtitle_pipeline.py ep1.mp4 ep2.mp4 ep3.mp4 --mode all      # several files in sequence
+python subtitle_pipeline.py --input-dir "D:\recordings" --mode all  # every media file in a folder
+python subtitle_pipeline.py --mode all                              # every media file in 0_hang/
+python subtitle_pipeline.py ep1.mp4 --output-dir "D:\done"          # write results elsewhere
+```
+
+`0_hang/` is the drop folder used when no input is given; create it first, as its contents are gitignored. In a batch, one file failing does not stop the others — the run ends with a summary of what succeeded and what did not.
+
+### Re-running without redoing work
+
+Every stage writes its JSON, so a failed or interrupted run can continue from the last good point instead of starting over.
+
+```bash
+# reuse an existing WhisperX transcript: no transcription, but the LLM passes run
+python subtitle_pipeline.py ep1.mp4 --mode all --from-json output/ep1/ep1_whisperx_raw.json
+
+# continue from the finished Hungarian correction: translation and export only
+python subtitle_pipeline.py ep1.mp4 --mode all --reuse-cleaned
+
+# re-export from the existing cleaned/translated JSON: no transcription, no LLM
+python subtitle_pipeline.py ep1.mp4 --mode all --export-only
+
+# accept the raw WhisperX text, no correction pass (with --lang hu, no LLM runs at all)
+python subtitle_pipeline.py ep1.mp4 --mode all --lang hu --no-clean
+
+# skip files that already have an SRT or HTML, so a 0_hang batch can be re-run
+python subtitle_pipeline.py --mode all --skip-existing
+
+# keep an existing, hand-corrected SRT; other outputs are still written
+python subtitle_pipeline.py ep1.mp4 --mode all --keep-existing-srt
+```
+
+`--from-json` accepts a single input file only. `--keep-existing-srt` protects the SRT file but does not skip the transcription and LLM passes, since the HTML transcript needs them.
+
+### Glossary
+
+```bash
+cp glossary.example.txt glossary.txt
+python subtitle_pipeline.py ep1.mp4 --mode all --glossary glossary.txt
+```
+
+One `hungarian term = english term` per line. It is added to the translation prompt only, never the correction prompt. Without it the run proceeds unchanged.
+
+### Switching model backend
+
+`--config` selects a different preset instead of editing `config.json`. Two are included:
+
+```bash
+python subtitle_pipeline.py --mode all --config config.local.json   # local Ollama, no key needed
+python subtitle_pipeline.py --mode all --config config.gemini.json  # Gemini, needs GEMINI_API_KEY
+```
+
+Windows has three wrappers that use the project's `.venv` and run from any directory, each pinned to one config — `leiratoz.cmd` (and `leiratoz.ps1`) for `config.json`, `leiratoz-helyi.cmd` for the local preset, `leiratoz-gemini.cmd` for Gemini. They forward every other argument:
+
+```
+C:\felirat_subtitle-pipeline\leiratoz-helyi.cmd --mode all --lang hu
+C:\felirat_subtitle-pipeline\leiratoz.cmd "D:\videos\ep.mp4" --output-dir "D:\done"
+```
 
 ## Scope
 
